@@ -31,6 +31,20 @@ function cleanName(name) {
   return String(name || 'Anonyme').trim().slice(0, 32) || 'Anonyme';
 }
 
+// Texte affiché sous le média (facultatif)
+const MAX_CAPTION = 140;
+function cleanCaption(text) {
+  return Array.from(String(text || '').replace(/\s+/g, ' ').trim()).slice(0, MAX_CAPTION).join('');
+}
+// Un en-tête mal encodé ne doit pas faire planter le serveur
+function decodeHeader(value) {
+  try {
+    return decodeURIComponent(value || '');
+  } catch {
+    return '';
+  }
+}
+
 function broadcast(room, msg, except) {
   const set = rooms.get(room);
   if (!set) return;
@@ -53,7 +67,8 @@ function sendJson(res, status, obj) {
 
 function handleUpload(req, res) {
   const room = cleanRoom(req.headers['x-room']);
-  const from = cleanName(decodeURIComponent(req.headers['x-name'] || ''));
+  const from = cleanName(decodeHeader(req.headers['x-name']));
+  const caption = cleanCaption(decodeHeader(req.headers['x-caption']));
   const mime = String(req.headers['content-type'] || '').split(';')[0].trim();
   const size = Number(req.headers['content-length']);
 
@@ -81,7 +96,7 @@ function handleUpload(req, res) {
   out.on('finish', () => {
     if (aborted) return;
     media.set(id, { file, mime, size: received, room, created: Date.now() });
-    const msg = { type: 'media', id, url: `/media/${id}`, mime, from, at: Date.now() };
+    const msg = { type: 'media', id, url: `/media/${id}`, mime, from, caption, at: Date.now() };
     broadcast(room, msg);
     console.log(`[${room}] ${from} a envoyé ${mime} (${(received / 1024 / 1024).toFixed(1)} Mo)`);
     sendJson(res, 200, { ok: true, id });
@@ -126,7 +141,7 @@ const server = http.createServer((req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'content-type, x-room, x-name',
+      'Access-Control-Allow-Headers': 'content-type, x-room, x-name, x-caption',
       'Access-Control-Allow-Methods': 'GET, POST',
     });
     return res.end();
@@ -162,7 +177,7 @@ wss.on('connection', (ws) => {
       ws.name = cleanName(msg.name);
       if (!rooms.has(room)) rooms.set(room, new Set());
       rooms.get(room).add(ws);
-      ws.send(JSON.stringify({ type: 'joined', room }));
+      ws.send(JSON.stringify({ type: 'joined', room, captions: true }));
       sendMembers(room);
       console.log(`[${room}] ${ws.name} a rejoint (${rooms.get(room).size} membres)`);
     } else if (msg.type === 'clear' && ws.room) {
